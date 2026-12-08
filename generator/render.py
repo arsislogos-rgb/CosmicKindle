@@ -163,7 +163,7 @@ def iss_data(tle_text, now):
     sat.compute(ephem.Date(now))
     pos = (math.degrees(sat.sublat), math.degrees(sat.sublong))
     track = []
-    for m in range(-40, 95, 2):
+    for m in range(0, 93, 2):          # jedna orbita (~92 min) od teraz
         sat.compute(ephem.Date(now + dt.timedelta(minutes=m)))
         track.append((m, math.degrees(sat.sublat), math.degrees(sat.sublong)))
 
@@ -233,13 +233,13 @@ def draw_iss_map(img, draw, box, iss):
         for xx in range(x0, x1, 4):
             draw.point((xx, y), fill=MID)
 
-    # trasa: przeszłość cienko, przyszłość grubo
+    # trasa na najbliższą orbitę (jedna linia; przeszłość na małym ekranie myliła się z przyszłością)
     prev = None
     for m, la, lo in iss["track"]:
         p = xy(max(min(la, lat_top), lat_bot), lo)
-        if prev and abs(p[0] - prev[1][0]) < w / 2:
-            draw.line((prev[1], p), fill=BLACK if m > 0 else DARK, width=3 if m > 0 else 1)
-        prev = (m, p)
+        if prev and abs(p[0] - prev[0]) < w / 2:
+            draw.line((prev, p), fill=BLACK, width=3)
+        prev = p
 
     # Krosno
     kx, ky = xy(LAT, LON)

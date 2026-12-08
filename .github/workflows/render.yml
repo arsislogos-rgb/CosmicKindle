@@ -2,7 +2,8 @@ name: Renderuj pulpit
 
 on:
   schedule:
-    - cron: "*/15 * * * *"   # GitHub potrafi to opóźniać o kilka-kilkanaście minut
+    # Minuty z dala od pełnych kwadransów: tam GitHub ma największy tłok i gubi przebiegi.
+    - cron: "7,22,37,52 * * * *"   # i tak potrafi się spóźnić o kilka-kilkanaście minut
   workflow_dispatch:          # przycisk "Run workflow" do ręcznego odpalenia
 
 permissions:
