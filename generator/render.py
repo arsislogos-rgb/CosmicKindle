@@ -28,6 +28,7 @@ PLACE = "Krosno"
 LAT, LON, ELEV = 49.6778, 21.745, 283          # lotnisko EPKR
 TZ = ZoneInfo("Europe/Warsaw")
 W, H = 600, 800                                 # Kindle Touch, pion
+ISS_MIN_ALT = 10                                # niższe przeloty pomijamy
 
 URL_TLE = "https://celestrak.org/NORAD/elements/gp.php?CATNR=25544&FORMAT=TLE"
 URL_LAUNCH = "https://ll.thespacedevs.com/2.3.0/launches/upcoming/?limit=6&mode=normal"
@@ -181,7 +182,9 @@ def iss_data(tle_text, now):
             break
         o.date = tmax
         sat.compute(o)
-        vis = (not sat.eclipsed) and sun_alt(tmax.datetime().replace(tzinfo=dt.timezone.utc)) < -6
+        # Widoczny = stacja w słońcu, u nas ciemno i wznosi się co najmniej 10° (niżej zasłania horyzont).
+        vis = (not sat.eclipsed) and math.degrees(maxalt) >= ISS_MIN_ALT \
+            and sun_alt(tmax.datetime().replace(tzinfo=dt.timezone.utc)) < -6
         p = dict(rise=rise, tmax=tmax, set=sset, maxalt=math.degrees(maxalt),
                  raz=raz, saz=saz, visible=vis)
         passes.append(p)
@@ -360,10 +363,17 @@ def launch_data(raw, now):
             name=L.get("name", ""), net=net,
             status=g("status", "abbrev") or "",
             rocket=g("rocket", "configuration", "name") or L.get("name", "").split("|")[0].strip(),
-            mission=g("mission", "name") or L.get("name", "").split("|")[-1].strip(),
+            mission=mission_pl(g("mission", "name") or L.get("name", "").split("|")[-1].strip()),
             provider=g("launch_service_provider", "name") or "",
             pad=g("pad", "location", "name") or g("pad", "name") or ""))
     return out
+
+
+def mission_pl(name):
+    """Launch Library nazywa niejawne misje "Unknown Payload"; po polsku brzmi to lepiej."""
+    if name.strip().lower() in ("unknown payload", "unknown", "tbd", ""):
+        return "Ładunek nieujawniony"
+    return name
 
 
 def _dig(d, ks):
