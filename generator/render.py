@@ -3,7 +3,7 @@
 
 Generuje dwa obrazki:
   screen1.png - dane: ISS, Księżyc, planety, najbliższy start rakiety, indeks Kp
-  screen2.png - zdjęcie dnia (NASA APOD, a gdy nie ma zdjęcia: Słońce z SDO)
+  screen2.png - zdjęcie: na zmianę NASA APOD i losowe z biblioteki zdjęć NASA (awaryjnie Słońce z SDO)
 
 Uruchomienie:  python render.py --out out
 """
@@ -13,9 +13,11 @@ import io
 import json
 import math
 import os
+import random
 import sys
 import textwrap
 import time
+import urllib.parse
 import urllib.request
 from zoneinfo import ZoneInfo
 
@@ -35,6 +37,18 @@ URL_LAUNCH = "https://ll.thespacedevs.com/2.3.0/launches/upcoming/?limit=6&mode=
 URL_KP = "https://services.swpc.noaa.gov/products/noaa-planetary-k-index-forecast.json"
 URL_APOD = "https://api.nasa.gov/planetary/apod?api_key={key}"
 URL_SDO = "https://sdo.gsfc.nasa.gov/assets/img/latest/latest_1024_0171.jpg"
+URL_LIB = "https://images-api.nasa.gov/search?q={q}&media_type=image&page_size=60"
+URL_LIB_IMG = "https://images-assets.nasa.gov/image/{id}/{id}~medium.jpg"
+
+# Tematy, z których losujemy zdjęcia (biblioteka zdjęć NASA)
+LIB_QUERIES = ["nebula", "galaxy hubble", "james webb space telescope", "saturn cassini",
+               "jupiter juno", "mars surface rover", "earth from international space station",
+               "apollo lunar surface", "star cluster", "supernova remnant", "comet",
+               "aurora from space", "pluto new horizons", "solar eclipse"]
+# Odrzucamy zdjęcia, które zwykle nie są kosmosem (konferencje, portrety itp.)
+LIB_SKIP = ("conference", "briefing", "ceremony", "portrait", "meeting", "award", "visit",
+            "training", "press", "speaks", "headshot", "group photo", "employee", "logo",
+            "rollout", "interview", "panel", "workshop", "event", "official")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FONT_DIR = os.path.join(HERE, "fonts")
@@ -571,24 +585,89 @@ def render_data(F, now):
 
 
 # --- Ekran 2 -----------------------------------------------------------------
+def fetch_direct(url, timeout=40):
+    """Pobiera bez zapisywania do cache (zdjęcia z biblioteki zmieniają się co chwilę)."""
+    req = urllib.request.Request(url, headers={"User-Agent": "kindle-spacedash/1.0"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def pick_apod(F, nasa_key, slot):
+    raw = F.get("apod.json", URL_APOD.format(key=nasa_key), 3 * 3600)
+    a = json.loads(raw) if raw else {}
+    if a.get("media_type") != "image" or not a.get("url"):
+        return None, "", ""          # dziś film albo brak danych
+    ext = os.path.splitext(a["url"].split("?")[0])[1] or ".jpg"
+    data = F.get(f"apod_{a.get('date', 'x')}{ext}", a["url"], 30 * 86400, binary=True)
+    if not data:
+        return None, "", ""
+    cr = " ".join(a.get("copyright", "").split())
+    return (Image.open(io.BytesIO(data)), a.get("title", ""),
+            f"NASA APOD · {a.get('date', '')}" + (f" · © {cr}" if cr else ""))
+
+
+def library_pool(F):
+    pool, seen = [], set()
+    for i, q in enumerate(LIB_QUERIES):
+        raw = F.get(f"lib_{i}.json", URL_LIB.format(q=urllib.parse.quote(q)), 14 * 86400)
+        if not raw:
+            continue
+        try:
+            items = json.loads(raw)["collection"]["items"]
+        except Exception:
+            continue
+        for it in items:
+            try:
+                dd = it["data"][0]
+            except (KeyError, IndexError):
+                continue
+            nid = dd.get("nasa_id")
+            text = (dd.get("title", "") + " " + " ".join(dd.get("keywords", []) or [])).lower()
+            if not nid or nid in seen or any(w in text for w in LIB_SKIP):
+                continue
+            seen.add(nid)
+            links = [l.get("href") for l in it.get("links", []) if l.get("render") == "image"]
+            pool.append(dict(id=nid, title=dd.get("title", ""), center=dd.get("center", ""),
+                             date=dd.get("date_created", "")[:4], links=links))
+    return pool
+
+
+def pick_library(F, nasa_key, slot):
+    pool = library_pool(F)
+    if not pool:
+        return None, "", ""
+    rnd = random.Random(slot)
+    for item in rnd.sample(pool, min(5, len(pool))):
+        q = urllib.parse.quote(item["id"])
+        urls = [URL_LIB_IMG.format(id=q)] + item["links"]
+        for url in urls:
+            try:
+                data = fetch_direct(url)
+                img = Image.open(io.BytesIO(data))
+                img.load()
+            except Exception:
+                continue
+            if min(img.size) < 300:          # za mała miniatura
+                continue
+            sub = " · ".join(x for x in ("Biblioteka zdjęć NASA", item["center"], item["date"]) if x)
+            return img, item["title"], sub
+    return None, "", ""
+
+
 def render_photo(F, now, nasa_key):
     img = Image.new("L", (W, H), BLACK)
     d = ImageDraw.Draw(img)
+    # Co 15 minut inne zdjęcie: na zmianę zdjęcie dnia (APOD) i losowe z biblioteki NASA.
+    slot = int(now.timestamp() // 900)
+    order = (pick_apod, pick_library) if slot % 2 == 0 else (pick_library, pick_apod)
     photo, title, sub = None, "", ""
-
-    raw = F.get("apod.json", URL_APOD.format(key=nasa_key), 3 * 3600)
-    try:
-        a = json.loads(raw) if raw else {}
-        if a.get("media_type") == "image" and a.get("url"):
-            ext = os.path.splitext(a["url"].split("?")[0])[1] or ".jpg"
-            data = F.get(f"apod_{a.get('date', 'x')}{ext}", a["url"], 30 * 86400, binary=True)
-            if data:
-                photo = Image.open(io.BytesIO(data))
-                title = a.get("title", "")
-                cr = " ".join(a.get("copyright", "").split())
-                sub = f"NASA APOD · {a.get('date', '')}" + (f" · © {cr}" if cr else "")
-    except Exception as e:
-        print("[uwaga] APOD:", e, file=sys.stderr)
+    for pick in order:
+        try:
+            photo, title, sub = pick(F, nasa_key, slot)
+        except Exception as e:
+            print(f"[uwaga] {pick.__name__}:", e, file=sys.stderr)
+        if photo is not None:
+            break
 
     if photo is None:
         data = F.get("sdo.jpg", URL_SDO, 3600, binary=True)
