@@ -1,13 +1,16 @@
 name: Renderuj pulpit
 
+# Harmonogram GitHuba na darmowym koncie bywa zawodny (potrafi milczeć godzinami),
+# więc każde uruchomienie renderuje co 10 minut przez około godzinę,
+# a na koniec samo odpala następne. Harmonogram zostaje tylko jako zapas.
 on:
   schedule:
-    # Minuty z dala od pełnych kwadransów: tam GitHub ma największy tłok i gubi przebiegi.
-    - cron: "7,22,37,52 * * * *"   # i tak potrafi się spóźnić o kilka-kilkanaście minut
-  workflow_dispatch:          # przycisk "Run workflow" do ręcznego odpalenia
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: render
@@ -16,15 +19,9 @@ concurrency:
 jobs:
   render:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
-
-      # Poprzednie obrazki + pamięć podręczna danych (żeby nie męczyć API)
-      - name: Pobierz poprzedni stan
-        run: |
-          git fetch --depth 1 origin images && git worktree add out origin/images --detach \
-            || mkdir -p out
 
       - uses: actions/setup-python@v5
         with:
@@ -34,19 +31,34 @@ jobs:
 
       - run: pip install -r generator/requirements.txt
 
-      - name: Renderuj
+      - name: Renderuj co 10 minut przez godzinę
         env:
           NASA_API_KEY: ${{ secrets.NASA_API_KEY }}
-        run: python generator/render.py --out out
-
-      # Gałąź "images" ma zawsze jeden commit, więc repo nie puchnie
-      - name: Opublikuj
+          GH_TOKEN: ${{ github.token }}
         run: |
-          cd out
-          rm -f .git
-          git init -q -b images
-          git config user.name "spacedash-bot"
-          git config user.email "actions@users.noreply.github.com"
-          git add -A
-          git commit -qm "obrazki $(date -u +%FT%TZ)"
-          git push -fq "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" images
+          for i in 1 2 3 4 5 6; do
+            rm -rf out
+            git worktree prune
+            if git fetch -q --depth 1 origin images; then
+              git worktree add -q out FETCH_HEAD --detach || mkdir -p out
+            else
+              mkdir -p out
+            fi
+            python generator/render.py --out out || echo "render nie wyszedł, próbuję dalej"
+            (
+              cd out
+              rm -rf .git
+              git init -q -b images
+              git add -A
+              git -c user.name=spacedash-bot -c user.email=actions@users.noreply.github.com \
+                commit -qm "obrazki $(date -u +%FT%TZ)"
+              git push -fq "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" images
+            ) && echo "opublikowano $i/6"
+            if [ "$i" -lt 6 ]; then sleep 600; fi
+          done
+
+      - name: Odpal następną turę
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run render.yml --repo "$GITHUB_REPOSITORY" --ref main
