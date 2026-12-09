@@ -41,14 +41,18 @@ URL_LIB = "https://images-api.nasa.gov/search?q={q}&media_type=image&page_size=6
 URL_LIB_IMG = "https://images-assets.nasa.gov/image/{id}/{id}~medium.jpg"
 
 # Tematy, z których losujemy zdjęcia (biblioteka zdjęć NASA)
-LIB_QUERIES = ["nebula", "galaxy hubble", "james webb space telescope", "saturn cassini",
-               "jupiter juno", "mars surface rover", "earth from international space station",
-               "apollo lunar surface", "star cluster", "supernova remnant", "comet",
-               "aurora from space", "pluto new horizons", "solar eclipse"]
-# Odrzucamy zdjęcia, które zwykle nie są kosmosem (konferencje, portrety itp.)
+LIB_QUERIES = ["nebula", "galaxy", "hubble space telescope galaxy", "webb telescope nebula",
+               "planetary nebula", "star cluster", "supernova remnant", "saturn cassini",
+               "jupiter juno", "mars orbiter surface", "comet", "pluto new horizons",
+               "moon crater", "earth limb from space", "aurora from space", "solar flare"]
+# Odrzucamy zdjęcia, które zwykle nie są kosmosem (ludzie, biura, sprzęt na Ziemi)
 LIB_SKIP = ("conference", "briefing", "ceremony", "portrait", "meeting", "award", "visit",
             "training", "press", "speaks", "headshot", "group photo", "employee", "logo",
-            "rollout", "interview", "panel", "workshop", "event", "official")
+            "rollout", "interview", "panel", "workshop", "event", "official", "operations",
+            "control room", "mission control", "facility", "engineer", "technician", "laboratory",
+            "lab ", "test stand", "clean room", "cleanroom", "astronaut", "crew", "students",
+            "launch pad", "assembly", "building", "office", "center director", "flight director")
+
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FONT_DIR = os.path.join(HERE, "fonts")
@@ -609,7 +613,7 @@ def pick_apod(F, nasa_key, slot):
 def library_pool(F):
     pool, seen = [], set()
     for i, q in enumerate(LIB_QUERIES):
-        raw = F.get(f"lib_{i}.json", URL_LIB.format(q=urllib.parse.quote(q)), 14 * 86400)
+        raw = F.get(f"lib2_{i}.json", URL_LIB.format(q=urllib.parse.quote(q)), 14 * 86400)
         if not raw:
             continue
         try:
